@@ -65,7 +65,7 @@ Start the development server:
 npm run dev
 ```
 
-Open **[http://localhost:3000](http://localhost:3000)** in your browser.
+Open **[http://localhost:1234](http://localhost:1234)** in your browser.
 
 ### Available Scripts
 
@@ -126,7 +126,7 @@ Copy-Item .env.example .env.local
 .\start.bat
 ```
 
-Open **[http://localhost:3000](http://localhost:3000)**. You can customize `PORT` or `HOSTNAME` via `.env.local` or shell environment variables before running the start script.
+Open **[http://localhost:1234](http://localhost:1234)**. You can customize `PORT` or `HOSTNAME` via `.env.local` or shell environment variables before running the start script.
 
 ---
 

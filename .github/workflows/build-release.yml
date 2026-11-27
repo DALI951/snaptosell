@@ -107,7 +107,7 @@ jobs:
             set +a
           fi
 
-          PORT="${PORT:-3000}" HOSTNAME="${HOSTNAME:-0.0.0.0}" exec node server.js
+          PORT="${PORT:-1234}" HOSTNAME="${HOSTNAME:-0.0.0.0}" exec node server.js
           EOF
           chmod +x release-stage/snaptosell/start.sh
 
@@ -123,7 +123,7 @@ jobs:
             )
           )
 
-          if not defined PORT set "PORT=3000"
+          if not defined PORT set "PORT=1234"
           if not defined HOSTNAME set "HOSTNAME=0.0.0.0"
 
           echo Starting SnapToSell on http://localhost:%PORT% ...
@@ -196,4 +196,4 @@ jobs:
             .\start.bat
             ```
 
-            Then open **http://localhost:3000** in your browser. Set `PORT` or `HOSTNAME` in `.env.local` (or your environment) to customize the bind address.
+            Then open **http://localhost:1234** in your browser. Set `PORT` or `HOSTNAME` in `.env.local` (or your environment) to customize the bind address.
