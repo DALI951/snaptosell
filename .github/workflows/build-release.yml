@@ -1,0 +1,199 @@
+name: Build & Release SnapToSell
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to publish (e.g. v1.0.0)"
+        required: false
+        default: "v1.0.0"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build, Verify & Publish Standalone Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check with TypeScript
+        run: npx tsc --noEmit
+
+      - name: Lint codebase
+        run: npm run lint
+
+      - name: Build Next.js standalone bundle
+        run: npm run build
+
+      - name: Compute release version
+        id: meta
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && -n "${INPUT_RELEASE_TAG}" ]]; then
+            VERSION="${INPUT_RELEASE_TAG}"
+          else
+            PKG_VERSION="$(node -p "require('./package.json').version || ''" 2>/dev/null || true)"
+            if [[ -n "${PKG_VERSION}" ]]; then
+              VERSION="v${PKG_VERSION}"
+            else
+              VERSION="v1.0.0"
+            fi
+          fi
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved release version: ${VERSION}"
+
+      - name: Package standalone production release
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          rm -rf release-stage release-artifacts
+          mkdir -p release-stage/snaptosell release-artifacts
+
+          # Copy Next.js standalone server output (including hidden .next/ directory)
+          cp -a .next/standalone/. release-stage/snaptosell/
+
+          # Copy static assets required by the standalone server
+          mkdir -p release-stage/snaptosell/.next/static
+          cp -a .next/static/. release-stage/snaptosell/.next/static/
+
+          # Copy public assets if present
+          if [ -d public ]; then
+            mkdir -p release-stage/snaptosell/public
+            cp -a public/. release-stage/snaptosell/public/
+          fi
+
+          # Include environment template and documentation
+          cp .env.example README.md release-stage/snaptosell/
+
+          # Generate macOS/Linux launch script
+          cat <<'EOF' > release-stage/snaptosell/start.sh
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          cd "$(dirname "$0")"
+
+          if [ -f ".env.local" ]; then
+            set -a
+            # shellcheck disable=SC1091
+            source ".env.local"
+            set +a
+          fi
+
+          PORT="${PORT:-3000}" HOSTNAME="${HOSTNAME:-0.0.0.0}" exec node server.js
+          EOF
+          chmod +x release-stage/snaptosell/start.sh
+
+          # Generate Windows launch script (with CRLF line endings)
+          cat <<'EOF' > release-stage/snaptosell/start.bat
+          @echo off
+          setlocal
+          cd /d "%~dp0"
+
+          if exist ".env.local" (
+            for /f "usebackq eol=# tokens=1,* delims==" %%A in (".env.local") do (
+              if not "%%~A"=="" set "%%~A=%%~B"
+            )
+          )
+
+          if not defined PORT set "PORT=3000"
+          if not defined HOSTNAME set "HOSTNAME=0.0.0.0"
+
+          echo Starting SnapToSell on http://localhost:%PORT% ...
+          node server.js
+          EOF
+          sed -i 's/$/\r/' release-stage/snaptosell/start.bat
+
+          # Create release archives (.tar.gz and .zip)
+          tar -czf "release-artifacts/SnapToSell-${VERSION}-standalone.tar.gz" -C release-stage snaptosell
+          (
+            cd release-stage
+            zip -qr "../release-artifacts/SnapToSell-${VERSION}-standalone.zip" snaptosell
+          )
+
+          # Generate SHA-256 checksums for verification
+          (
+            cd release-artifacts
+            sha256sum "SnapToSell-${VERSION}-standalone.tar.gz" "SnapToSell-${VERSION}-standalone.zip" > SHA256SUMS.txt
+          )
+
+          ls -lh release-artifacts
+          cat release-artifacts/SHA256SUMS.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SnapToSell-Standalone-${{ steps.meta.outputs.version }}
+          path: release-artifacts/*
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.version }}
+          name: "SnapToSell ${{ steps.meta.outputs.version }}"
+          files: release-artifacts/*
+          draft: false
+          prerelease: false
+          body: |
+            ## SnapToSell ${{ steps.meta.outputs.version }}
+
+            Self-contained production standalone release of **SnapToSell** — AI-powered product photo-to-launch-kit generator built with Next.js, Tailwind CSS, and Google Gemini 2.5 Flash.
+
+            ### Included Release Assets
+            - `SnapToSell-${{ steps.meta.outputs.version }}-standalone.tar.gz` — Pre-built standalone Next.js server bundle for macOS / Linux
+            - `SnapToSell-${{ steps.meta.outputs.version }}-standalone.zip` — Pre-built standalone Next.js server bundle for Windows / cross-platform
+            - `SHA256SUMS.txt` — SHA-256 checksums for all archives
+
+            Each archive includes the compiled Next.js standalone server (`.next/`), static assets, `public/`, `.env.example`, `README.md`, `start.sh`, and `start.bat` — no `npm install` or build step required.
+
+            ### Quick Start (Standalone Bundle)
+
+            **Prerequisite:** Node.js 22+ and a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
+
+            #### macOS / Linux
+            ```bash
+            tar -xzf SnapToSell-${{ steps.meta.outputs.version }}-standalone.tar.gz
+            cd snaptosell
+            cp .env.example .env.local
+            # Edit .env.local and set GEMINI_API_KEY=<your_key>
+            ./start.sh
+            ```
+
+            #### Windows (PowerShell / Command Prompt)
+            ```powershell
+            Expand-Archive SnapToSell-${{ steps.meta.outputs.version }}-standalone.zip -DestinationPath .
+            cd snaptosell
+            Copy-Item .env.example .env.local
+            # Edit .env.local and set GEMINI_API_KEY=<your_key>
+            .\start.bat
+            ```
+
+            Then open **http://localhost:3000** in your browser. Set `PORT` or `HOSTNAME` in `.env.local` (or your environment) to customize the bind address.
