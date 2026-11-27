@@ -16,7 +16,7 @@ import {
   type UgcScript,
 } from "@/lib/types";
 
-const GEMINI_MODEL = "gemini-2.5-flash";
+const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
 const MAX_BASE64_LENGTH = 15 * 1024 * 1024; // 15 MB base64 string ceiling
 const MAX_PRICE_LENGTH = 60;
 const MAX_PRODUCT_NAME_LENGTH = 160;
@@ -633,7 +633,10 @@ function buildErrorResponse(error: unknown): NextResponse<GenerateErrorResponse>
 }
 
 export async function POST(request: Request) {
-  const apiKey = process.env.GEMINI_API_KEY?.trim() ?? "";
+  const apiKey =
+    process.env.GEMINI_API_KEY?.trim() ||
+    process.env.GOOGLE_API_KEY?.trim() ||
+    "";
   if (isPlaceholderApiKey(apiKey)) {
     return NextResponse.json<GenerateErrorResponse>(
       { error: MISSING_API_KEY_ERROR },
